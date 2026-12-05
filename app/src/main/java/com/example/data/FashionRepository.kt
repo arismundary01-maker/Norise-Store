@@ -1,372 +1,245 @@
 package com.example.data
 
 import android.content.Context
-import android.util.Log
 import com.example.R
-import com.example.data.model.*
+import com.example.data.model.Product
+import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import java.text.SimpleDateFormat
-import java.util.*
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
 
-class FashionRepository(private val context: Context? = null) {
+class FashionRepository(
+  private val db: FirebaseFirestore?,
+  private val authProvider: () -> FirebaseAuth? = { Firebase.auth }
+) {
+  constructor(context: Context) : this(
+    FirebaseFirestore.getInstance(
+      context.applicationContext.getString(R.string.firestore_database_id)
+    )
+  )
 
-  private val _products = MutableStateFlow<List<Product>>(emptyList())
-  val products: StateFlow<List<Product>> = _products.asStateFlow()
+  private companion object {
+    const val ADMIN_PIN = "adfasamdy2026"
+    const val PRODUCTS_COLLECTION = "products"
+    const val USERS_COLLECTION = "users"
+  }
 
-  private val _cartItems = MutableStateFlow<List<CartItem>>(emptyList())
-  val cartItems: StateFlow<List<CartItem>> = _cartItems.asStateFlow()
+  // Used strictly when db == null (local JVM unit tests without Firestore runtime)
+  private val inMemoryProducts = MutableStateFlow<List<Product>>(emptyList())
 
-  private val _wishlistIds = MutableStateFlow<Set<String>>(emptySet())
-  val wishlistIds: StateFlow<Set<String>> = _wishlistIds.asStateFlow()
+  private fun requireUserId(): String {
+    return authProvider()?.currentUser?.uid?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("Admin harus masuk dengan Google sebelum menulis ke Firestore.")
+  }
 
-  private val _appliedVoucher = MutableStateFlow<Voucher?>(FashionData.availableVouchers[0])
-  val appliedVoucher: StateFlow<Voucher?> = _appliedVoucher.asStateFlow()
+  fun verifyAdminPin(pin: String): Boolean {
+    return pin.trim() == ADMIN_PIN
+  }
 
-  private val _orders = MutableStateFlow<List<Order>>(emptyList())
-  val orders: StateFlow<List<Order>> = _orders.asStateFlow()
-
-  private val _isAdminLoggedIn = MutableStateFlow(false)
-  val isAdminLoggedIn: StateFlow<Boolean> = _isAdminLoggedIn.asStateFlow()
-
-  // Default address
-  private val _recipientName = MutableStateFlow("Siti Aisyah")
-  val recipientName: StateFlow<String> = _recipientName.asStateFlow()
-
-  private val _recipientPhone = MutableStateFlow("0812-8899-7722")
-  val recipientPhone: StateFlow<String> = _recipientPhone.asStateFlow()
-
-  private val _deliveryAddress = MutableStateFlow("Jl. Senopati Raya No. 42, Kebayoran Baru, Jakarta Selatan 12190")
-  val deliveryAddress: StateFlow<String> = _deliveryAddress.asStateFlow()
-
-  private val db: FirebaseFirestore? by lazy {
-    try {
-      if (context != null) {
-        val dbId = context.getString(R.string.firestore_database_id)
-        FirebaseFirestore.getInstance(dbId)
-      } else {
-        null
+  fun observeProducts(): Flow<List<Product>> {
+    val firestore = db ?: return inMemoryProducts.map { list -> list.filter { it.uploadedByAdmin } }
+    return firestore.collection(PRODUCTS_COLLECTION)
+      .snapshots()
+      .map { snapshot ->
+        snapshot.toObjects(
+          Product::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        ).filter { it.uploadedByAdmin }
       }
-    } catch (e: Exception) {
-      Log.e("FashionRepository", "Firestore init error: ${e.message}")
-      null
-    }
-  }
-
-  init {
-    listenToFirestoreProducts()
-  }
-
-  private fun listenToFirestoreProducts() {
-    val firestore = db ?: return
-    firestore.collection("products")
-      .addSnapshotListener { snapshot, error ->
-        if (error != null) {
-          Log.w("FashionRepository", "Firestore listen error: ${error.message}")
-          return@addSnapshotListener
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null) {
+          handleFirestoreError(exceptionToLog, OperationType.LIST, PRODUCTS_COLLECTION)
         }
-        if (snapshot != null) {
-          val list = snapshot.documents.mapNotNull { doc ->
-            try {
-              val p = doc.toObject(Product::class.java)
-              p?.copy(id = doc.id)
-            } catch (e: Exception) {
-              Log.e("FashionRepository", "Deserialize product error: ${e.message}")
-              null
-            }
-          }
-          // Only show clothes uploaded by admin on homepage
-          _products.value = list.filter { it.uploadedByAdmin }
-        }
+        throw error
       }
   }
 
-  fun loginAdmin(pinOrPassword: String): Boolean {
-    val trimmed = pinOrPassword.trim()
-    if (trimmed == "norise2026" || trimmed == "admin" || trimmed == "admin123") {
-      _isAdminLoggedIn.value = true
-      return true
-    }
-    return false
-  }
-
-  fun logoutAdmin() {
-    _isAdminLoggedIn.value = false
-  }
-
-  fun uploadProduct(
-    product: Product,
-    onSuccess: (String) -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
+  fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
     val firestore = db
-    val productId = if (product.id.isNotBlank() && !product.id.startsWith("preset_")) {
-      product.id
+    if (firestore == null || userId.isBlank()) {
+      emit(null)
+      return@flow
+    }
+    val docPath = "$USERS_COLLECTION/$userId"
+    emitAll(
+      firestore.collection(USERS_COLLECTION).document(userId)
+        .snapshots()
+        .map { snapshot ->
+          if (snapshot.exists()) {
+            snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          } else null
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && authProvider()?.currentUser?.uid == userId) {
+            handleFirestoreError(exceptionToLog, OperationType.GET, docPath)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun saveUserProfile(
+    displayName: String,
+    email: String,
+    role: String = "admin"
+  ): Result<Unit> {
+    val firestore = db ?: return Result.success(Unit)
+    var docPath = USERS_COLLECTION
+    return try {
+      val uid = requireUserId()
+      docPath = "$USERS_COLLECTION/$uid"
+      val docRef = firestore.collection(USERS_COLLECTION).document(uid)
+      val existing = docRef.get().await()
+      val safeName = displayName.trim().ifBlank { "Admin Norise" }.take(80)
+      val safeEmail = email.trim().take(120)
+      val safeRole = if (role == "admin" || role == "customer") role else "admin"
+
+      if (existing.exists()) {
+        docRef.update(
+          mapOf(
+            "displayName" to safeName,
+            "email" to safeEmail,
+            "role" to safeRole,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      } else {
+        docRef.set(
+          mapOf(
+            "uid" to uid,
+            "displayName" to safeName,
+            "email" to safeEmail,
+            "role" to safeRole,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun uploadProduct(product: Product): Result<String> {
+    val rawId = if (product.id.isNotBlank() && !product.id.startsWith("preset_")) {
+      product.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
     } else {
       "prod_${System.currentTimeMillis()}"
     }
+    val productId = rawId.take(64).ifBlank { "prod_${System.currentTimeMillis()}" }
 
-    val productWithId = product.copy(id = productId, uploadedByAdmin = true)
+    val firestore = db
+    if (firestore == null) {
+      val cleanProduct = product.copy(id = productId, uploadedByAdmin = true)
+      inMemoryProducts.value = listOf(cleanProduct) + inMemoryProducts.value.filter { it.id != productId }
+      return Result.success(productId)
+    }
 
-    if (firestore != null) {
-      val dataMap = hashMapOf<String, Any>(
-        "id" to productId,
-        "name" to productWithId.name,
-        "brand" to productWithId.brand,
-        "category" to productWithId.category,
-        "price" to productWithId.price,
-        "originalPrice" to productWithId.originalPrice,
-        "discountPercent" to productWithId.discountPercent,
-        "rating" to productWithId.rating.toDouble(),
-        "reviewCount" to productWithId.reviewCount,
-        "soldCount" to productWithId.soldCount,
-        "description" to productWithId.description,
-        "material" to productWithId.material,
-        "careGuide" to productWithId.careGuide,
-        "fitGuide" to productWithId.fitGuide,
-        "imageUrl" to productWithId.imageUrl,
-        "sizes" to productWithId.sizes,
-        "tags" to productWithId.tags,
-        "isBestSeller" to productWithId.isBestSeller,
-        "isNewArrival" to productWithId.isNewArrival,
+    var docPath = "$PRODUCTS_COLLECTION/$productId"
+    return try {
+      val uid = requireUserId()
+      val safeName = product.name.trim().take(120)
+      val safeBrand = product.brand.trim().ifBlank { FashionData.STORE_TAGLINE }.take(80)
+      val safeCategory = product.category.trim().ifBlank { "Dress & Gaun" }.take(50)
+      val safePrice = product.price
+      val safeOriginalPrice = maxOf(product.originalPrice, safePrice)
+      val safeDiscount = product.discountPercent.coerceIn(0, 99)
+      val safeMaterial = product.material.trim().take(200)
+      val safeDescription = product.description.trim().take(1000)
+      val safeImageUrl = product.imageUrl.trim().take(500)
+
+      require(safeName.length >= 2) { "Nama busana minimal 2 karakter" }
+      require(safeBrand.length >= 2) { "Nama brand minimal 2 karakter" }
+      require(safeCategory.length >= 2) { "Kategori minimal 2 karakter" }
+      require(safePrice > 0L) { "Harga busana harus lebih dari 0" }
+
+      val docRef = firestore.collection(PRODUCTS_COLLECTION).document(productId)
+      docPath = docRef.path
+
+      // Note: Do NOT include "id" in payload because Product uses @DocumentId
+      val payload = mapOf(
+        "userId" to uid,
+        "name" to safeName,
+        "brand" to safeBrand,
+        "category" to safeCategory,
+        "price" to safePrice,
+        "originalPrice" to safeOriginalPrice,
+        "discountPercent" to safeDiscount,
+        "material" to safeMaterial,
+        "description" to safeDescription,
+        "imageUrl" to safeImageUrl,
+        "careGuide" to product.careGuide.trim().take(500),
+        "fitGuide" to product.fitGuide.trim().take(500),
+        "sizes" to product.sizes.take(10),
+        "tags" to product.tags.take(10),
+        "colors" to product.colors.take(10).map { mapOf("name" to it.name, "hexCode" to it.hexCode) },
+        "bestSeller" to product.bestSeller,
+        "newArrival" to product.newArrival,
+        "rating" to product.rating,
+        "reviewCount" to product.reviewCount,
+        "soldCount" to product.soldCount,
         "uploadedByAdmin" to true,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
       )
-      val colorMaps = productWithId.colors.map { mapOf("name" to it.name, "hexCode" to it.hexCode) }
-      dataMap["colors"] = colorMaps
 
-      firestore.collection("products").document(productId)
-        .set(dataMap)
-        .addOnSuccessListener {
-          _products.value = listOf(productWithId) + _products.value.filter { it.id != productId }
-          onSuccess(productId)
-        }
-        .addOnFailureListener { e ->
-          Log.e("FashionRepository", "Upload failed: ${e.message}", e)
-          onError(e.localizedMessage ?: "Gagal menyimpan busana ke Firestore")
-        }
-    } else {
-      // Memory fallback for tests / local
-      _products.value = listOf(productWithId) + _products.value.filter { it.id != productId }
-      onSuccess(productId)
+      docRef.set(payload).await()
+      Result.success(productId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docPath)
+      Result.failure(e)
     }
   }
 
-  fun deleteProduct(
-    productId: String,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
+  suspend fun deleteProduct(productId: String): Result<Unit> {
     val firestore = db
-    if (firestore != null) {
-      firestore.collection("products").document(productId)
-        .delete()
-        .addOnSuccessListener {
-          _products.value = _products.value.filter { it.id != productId }
-          onSuccess()
-        }
-        .addOnFailureListener { e ->
-          onError(e.localizedMessage ?: "Gagal menghapus produk")
-        }
-    } else {
-      _products.value = _products.value.filter { it.id != productId }
-      onSuccess()
+    if (firestore == null) {
+      inMemoryProducts.value = inMemoryProducts.value.filter { it.id != productId }
+      return Result.success(Unit)
     }
-  }
 
-  fun updateAddress(name: String, phone: String, address: String) {
-    _recipientName.value = name
-    _recipientPhone.value = phone
-    _deliveryAddress.value = address
-  }
-
-  fun toggleWishlist(productId: String) {
-    val current = _wishlistIds.value.toMutableSet()
-    if (current.contains(productId)) {
-      current.remove(productId)
-    } else {
-      current.add(productId)
-    }
-    _wishlistIds.value = current
-  }
-
-  fun isWishlisted(productId: String): Boolean {
-    return _wishlistIds.value.contains(productId)
-  }
-
-  fun addToCart(product: Product, color: ColorOption, size: String, quantity: Int = 1) {
-    val current = _cartItems.value.toMutableList()
-    val existingIndex = current.indexOfFirst {
-      it.product.id == product.id && it.selectedColor.name == color.name && it.selectedSize == size
-    }
-    if (existingIndex >= 0) {
-      val existing = current[existingIndex]
-      current[existingIndex] = existing.copy(quantity = existing.quantity + quantity)
-    } else {
-      current.add(
-        CartItem(
-          id = "cart_${System.currentTimeMillis()}",
-          product = product,
-          selectedColor = color,
-          selectedSize = size,
-          quantity = quantity
-        )
-      )
-    }
-    _cartItems.value = current
-  }
-
-  fun updateCartQuantity(cartItemId: String, newQuantity: Int) {
-    if (newQuantity <= 0) {
-      removeCartItem(cartItemId)
-      return
-    }
-    val current = _cartItems.value.toMutableList()
-    val index = current.indexOfFirst { it.id == cartItemId }
-    if (index >= 0) {
-      current[index] = current[index].copy(quantity = newQuantity)
-      _cartItems.value = current
-    }
-  }
-
-  fun removeCartItem(cartItemId: String) {
-    _cartItems.value = _cartItems.value.filter { it.id != cartItemId }
-  }
-
-  fun clearCart() {
-    _cartItems.value = emptyList()
-  }
-
-  fun applyVoucher(voucher: Voucher?) {
-    _appliedVoucher.value = voucher
-  }
-
-  fun getCartSubtotal(): Long {
-    return _cartItems.value.sumOf { it.product.price * it.quantity }
-  }
-
-  fun getDiscountAmount(subtotal: Long): Long {
-    val voucher = _appliedVoucher.value ?: return 0L
-    if (subtotal < voucher.minSpend) return 0L
-    val calculated = (subtotal * voucher.discountPercent) / 100
-    return minOf(calculated, voucher.maxDiscount)
-  }
-
-  fun checkout(
-    courier: ShippingCourier,
-    paymentMethod: PaymentMethodItem,
-    subtotal: Long,
-    discount: Long,
-    shippingFee: Long,
-    total: Long
-  ): Order {
-    val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm 'WIB'", Locale.getDefault())
-    val orderId = "NR-${if (courier.isInstant) "GRAB" else "EXP"}-${Random().nextInt(90000) + 10000}"
-    val newOrder = Order(
-      id = orderId,
-      date = sdf.format(Date()),
-      items = _cartItems.value.toList(),
-      subtotal = subtotal,
-      discount = discount,
-      shippingFee = shippingFee,
-      total = total,
-      status = OrderStatus.PESANAN_DITERIMA,
-      courierName = courier.name,
-      trackingNumber = "${courier.name.take(4).uppercase()}-${Random().nextInt(9000000) + 1000000}",
-      recipientName = _recipientName.value,
-      recipientPhone = _recipientPhone.value,
-      deliveryAddress = _deliveryAddress.value,
-      paymentMethod = paymentMethod.name,
-      driverName = if (courier.isInstant) "Budi Santoso" else "Kurir Logistik ${courier.name}",
-      driverVehicle = if (courier.isInstant) "Yamaha NMAX (B 3910 KXZ)" else "Mobil Box Logistik",
-      driverPhone = "0812-9988-1122",
-      estimatedDelivery = courier.estimatedTime,
-      progressPercent = 0.25f,
-      timeline = listOf(
-        OrderTimelineStep(
-          title = "Pesanan Berhasil Dibuat",
-          time = SimpleDateFormat("HH:mm 'WIB'", Locale.getDefault()).format(Date()),
-          description = "Metode pembayaran ${paymentMethod.name} berhasil diverifikasi.",
-          isCompleted = true,
-          isCurrent = true
-        ),
-        OrderTimelineStep(
-          title = "Sedang Dikemas Butik",
-          time = "Dalam antrean",
-          description = "Tim butik sedang memeriksa kualitas gaun dan membungkus pesanan.",
-          isCompleted = false,
-          isCurrent = false
-        ),
-        OrderTimelineStep(
-          title = "Penyerahan ke Kurir ${courier.name}",
-          time = "Menunggu pick-up",
-          description = "Paket siap diserahkan kepada armada pengiriman.",
-          isCompleted = false,
-          isCurrent = false
-        ),
-        OrderTimelineStep(
-          title = "Dalam Perjalanan Menuju Alamat",
-          time = "Estimasi: ${courier.estimatedTime}",
-          description = "Kurir sedang meluncur ke alamat tujuan Anda.",
-          isCompleted = false,
-          isCurrent = false
-        ),
-        OrderTimelineStep(
-          title = "Paket Diterima",
-          time = "-",
-          description = "Penerima telah mengonfirmasi penerimaan paket.",
-          isCompleted = false,
-          isCurrent = false
-        )
-      )
-    )
-
-    _orders.value = listOf(newOrder) + _orders.value
-    clearCart()
-    return newOrder
-  }
-
-  fun advanceOrderStatus(orderId: String) {
-    val list = _orders.value.toMutableList()
-    val index = list.indexOfFirst { it.id == orderId }
-    if (index >= 0) {
-      val order = list[index]
-      val nextStatus = when (order.status) {
-        OrderStatus.MENUNGGU_PEMBAYARAN -> OrderStatus.PESANAN_DITERIMA
-        OrderStatus.PESANAN_DITERIMA -> OrderStatus.SEDANG_DIKEMAS
-        OrderStatus.SEDANG_DIKEMAS -> OrderStatus.DISERAHKAN_KE_KURIR
-        OrderStatus.DISERAHKAN_KE_KURIR -> OrderStatus.DALAM_PENGIRIMAN
-        OrderStatus.DALAM_PENGIRIMAN -> OrderStatus.PESANAN_SELESAI
-        OrderStatus.PESANAN_SELESAI -> OrderStatus.PESANAN_SELESAI
-      }
-
-      val newProgress = when (nextStatus) {
-        OrderStatus.MENUNGGU_PEMBAYARAN -> 0.1f
-        OrderStatus.PESANAN_DITERIMA -> 0.25f
-        OrderStatus.SEDANG_DIKEMAS -> 0.5f
-        OrderStatus.DISERAHKAN_KE_KURIR -> 0.7f
-        OrderStatus.DALAM_PENGIRIMAN -> 0.85f
-        OrderStatus.PESANAN_SELESAI -> 1.0f
-      }
-
-      val updatedTimeline = order.timeline.mapIndexed { stepIdx, step ->
-        val isCompleted = stepIdx <= nextStatus.stepIndex - 1
-        val isCurrent = stepIdx == nextStatus.stepIndex - 1
-        step.copy(isCompleted = isCompleted, isCurrent = isCurrent)
-      }
-
-      list[index] = order.copy(
-        status = nextStatus,
-        progressPercent = newProgress,
-        timeline = updatedTimeline,
-        estimatedDelivery = if (nextStatus == OrderStatus.PESANAN_SELESAI) "Pesanan Berhasil Tiba!" else order.estimatedDelivery
-      )
-      _orders.value = list
+    var docPath = "$PRODUCTS_COLLECTION/$productId"
+    return try {
+      requireUserId()
+      require(productId.isNotBlank()) { "ID produk tidak valid" }
+      val docRef = firestore.collection(PRODUCTS_COLLECTION).document(productId)
+      docPath = docRef.path
+      docRef.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
     }
   }
 }

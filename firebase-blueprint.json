@@ -1,52 +1,165 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Norise Store Firestore Blueprint",
   "entities": {
     "Product": {
-      "collection": "products",
-      "description": "Koleksi busana wanita yang diunggah oleh admin Norise Store",
-      "fields": {
-        "name": { "type": "string" },
-        "brand": { "type": "string" },
-        "category": { "type": "string" },
-        "price": { "type": "number" },
-        "originalPrice": { "type": "number" },
-        "discountPercent": { "type": "number" },
-        "rating": { "type": "number" },
-        "reviewCount": { "type": "number" },
-        "soldCount": { "type": "number" },
-        "description": { "type": "string" },
-        "material": { "type": "string" },
-        "careGuide": { "type": "string" },
-        "fitGuide": { "type": "string" },
-        "imageUrl": { "type": "string" },
-        "colors": { "type": "array" },
-        "sizes": { "type": "array" },
-        "tags": { "type": "array" },
-        "isBestSeller": { "type": "boolean" },
-        "isNewArrival": { "type": "boolean" },
-        "uploadedByAdmin": { "type": "boolean" },
-        "createdAt": { "type": "timestamp" },
-        "updatedAt": { "type": "timestamp" }
-      }
+      "title": "Product",
+      "description": "Koleksi busana wanita Elegan Women by NORANISA yang diunggah admin Norise Store.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID admin yang mengunggah produk"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama busana wanita"
+        },
+        "brand": {
+          "type": "string",
+          "description": "Brand atau lini koleksi"
+        },
+        "category": {
+          "type": "string",
+          "description": "Kategori busana"
+        },
+        "price": {
+          "type": "integer",
+          "description": "Harga jual dalam Rupiah"
+        },
+        "originalPrice": {
+          "type": "integer",
+          "description": "Harga coret dalam Rupiah"
+        },
+        "discountPercent": {
+          "type": "integer",
+          "description": "Persentase diskon"
+        },
+        "rating": {
+          "type": "number",
+          "description": "Rating produk"
+        },
+        "reviewCount": {
+          "type": "integer",
+          "description": "Jumlah ulasan"
+        },
+        "soldCount": {
+          "type": "integer",
+          "description": "Jumlah terjual"
+        },
+        "description": {
+          "type": "string",
+          "description": "Deskripsi lengkap busana"
+        },
+        "material": {
+          "type": "string",
+          "description": "Detail bahan dan kain"
+        },
+        "careGuide": {
+          "type": "string",
+          "description": "Panduan perawatan kain"
+        },
+        "fitGuide": {
+          "type": "string",
+          "description": "Panduan potongan ukuran"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "URL foto produk"
+        },
+        "colors": {
+          "type": "array",
+          "description": "Pilihan warna"
+        },
+        "sizes": {
+          "type": "array",
+          "description": "Pilihan ukuran"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Tag promosi produk"
+        },
+        "bestSeller": {
+          "type": "boolean",
+          "description": "Penanda produk terlaris"
+        },
+        "newArrival": {
+          "type": "boolean",
+          "description": "Penanda koleksi terbaru"
+        },
+        "uploadedByAdmin": {
+          "type": "boolean",
+          "description": "Penanda produk resmi diunggah admin"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu unggah via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "brand",
+        "category",
+        "price",
+        "originalPrice",
+        "discountPercent",
+        "material",
+        "description",
+        "imageUrl",
+        "uploadedByAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "UserOrder": {
-      "collection": "users/{userId}/orders",
-      "description": "Riwayat pesanan pengguna",
-      "fields": {
-        "userId": { "type": "string" },
-        "date": { "type": "string" },
-        "total": { "type": "number" },
-        "subtotal": { "type": "number" },
-        "discount": { "type": "number" },
-        "shippingFee": { "type": "number" },
-        "status": { "type": "string" },
-        "courierName": { "type": "string" },
-        "trackingNumber": { "type": "string" },
-        "paymentMethod": { "type": "string" },
-        "createdAt": { "type": "timestamp" },
-        "updatedAt": { "type": "timestamp" }
-      }
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna / pengelola Norise Store yang tersimpan real-time.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama tampilan pengguna"
+        },
+        "email": {
+          "type": "string",
+          "description": "Alamat email pengguna"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "customer"],
+          "description": "Peran pengguna"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan profil"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan profil"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Koleksi busana wanita Norise Store yang diunggah oleh admin"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Dokumen profil pengguna tersinkronisasi real-time"
     }
   }
 }

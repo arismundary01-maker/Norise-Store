@@ -5,7 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -13,14 +24,47 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -30,13 +74,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.data.FashionData
 import com.example.data.model.ColorOption
 import com.example.data.model.Product
 import com.example.ui.FashionViewModel
+import com.example.ui.auth.GoogleSignInButton
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.formatRupiah
-import com.example.ui.theme.*
+import com.example.ui.theme.CoralRed
+import com.example.ui.theme.EmeraldGreen
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,15 +99,51 @@ fun AdminLoginScreen(
   modifier: Modifier = Modifier
 ) {
   BackHandler { onBack() }
+
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+
+  val isPinVerified by viewModel.isAdminPinVerified.collectAsState()
+  var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
   var pinInput by remember { mutableStateOf("") }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  DisposableEffect(Unit) {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+      currentUser = auth.currentUser
+    }
+    Firebase.auth.addAuthStateListener(listener)
+    onDispose { Firebase.auth.removeAuthStateListener(listener) }
+  }
+
+  LaunchedEffect(Unit) {
+    attemptAutoSignIn(
+      context = context,
+      credentialManager = credentialManager,
+      onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+      onUnauthenticated = { currentUser = Firebase.auth.currentUser },
+      scope = scope
+    )
+  }
+
+  LaunchedEffect(isPinVerified, currentUser) {
+    val user = currentUser
+    if (isPinVerified && user != null) {
+      viewModel.syncAdminUserProfile(
+        displayName = user.displayName ?: "Admin Norise",
+        email = user.email ?: ""
+      )
+      onLoginSuccess()
+    }
+  }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Login Admin Norise Store", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Akses Pengelola", style = MaterialTheme.typography.titleLarge) },
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("admin_login_back_button")) {
             Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
           }
         },
@@ -97,23 +185,26 @@ fun AdminLoginScreen(
           Spacer(modifier = Modifier.height(16.dp))
 
           Text(
-            text = "Portal Admin Norise Store",
+            text = FashionData.STORE_NAME,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
           )
           Text(
-            text = "Elegan Women by NORANISA",
-            style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            text = FashionData.STORE_TAGLINE,
+            style = MaterialTheme.typography.bodySmall.copy(
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold
+            )
           )
 
-          Spacer(modifier = Modifier.height(8.dp))
+          Spacer(modifier = Modifier.height(12.dp))
 
           Text(
-            text = "Masukkan PIN atau kode akses admin untuk mengunggah dan mengelola koleksi busana yang tampil di beranda aplikasi.",
+            text = "Masukkan PIN otorisasi dan hubungkan akun Google pengelola untuk menulis koleksi ke Firestore.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
 
-          Spacer(modifier = Modifier.height(20.dp))
+          Spacer(modifier = Modifier.height(18.dp))
 
           OutlinedTextField(
             value = pinInput,
@@ -121,16 +212,39 @@ fun AdminLoginScreen(
               pinInput = it
               errorMessage = null
             },
-            label = { Text("Kode Akses / PIN Admin") },
-            placeholder = { Text("Contoh: norise2026") },
+            label = { Text("PIN Admin") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("admin_pin_input"),
             shape = RoundedCornerShape(12.dp),
-            singleLine = true
+            singleLine = true,
+            enabled = !isPinVerified
           )
+
+          if (isPinVerified) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+              color = EmeraldGreen.copy(alpha = 0.12f),
+              shape = RoundedCornerShape(8.dp),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = "PIN terverifikasi. Lanjutkan masuk dengan Google.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = EmeraldGreen,
+                  fontWeight = FontWeight.SemiBold
+                )
+              }
+            }
+          }
 
           if (errorMessage != null) {
             Text(
@@ -143,38 +257,46 @@ fun AdminLoginScreen(
 
           Spacer(modifier = Modifier.height(16.dp))
 
-          Button(
-            onClick = {
-              val ok = viewModel.loginAdmin(pinInput)
-              if (ok) {
-                onLoginSuccess()
-              } else {
-                errorMessage = "PIN salah. Gunakan PIN admin: norise2026"
-              }
-            },
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(48.dp)
-              .testTag("admin_login_submit_button"),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-          ) {
-            Text("Masuk sebagai Admin", fontWeight = FontWeight.Bold)
+          if (!isPinVerified) {
+            Button(
+              onClick = {
+                val ok = viewModel.verifyAdminPin(pinInput)
+                if (!ok) {
+                  errorMessage = "PIN yang Anda masukkan tidak sesuai."
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("admin_login_submit_button"),
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+              Text("Verifikasi PIN", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
           }
 
-          Spacer(modifier = Modifier.height(14.dp))
-
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically
+          if (currentUser == null) {
+            GoogleSignInButton(
+              onAuthSuccess = {
+                currentUser = Firebase.auth.currentUser
+              },
+              onAuthError = { err ->
+                errorMessage = err
+              }
+            )
+          } else {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+              modifier = Modifier.fillMaxWidth()
             ) {
-              Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("PIN Default: norise2026", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+              Text(
+                text = "Akun Google aktif: ${currentUser?.email ?: currentUser?.displayName ?: "Terhubung"}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(12.dp)
+              )
             }
           }
         }
@@ -192,23 +314,26 @@ fun AdminDashboardScreen(
   modifier: Modifier = Modifier
 ) {
   BackHandler { onBack() }
+
   val context = LocalContext.current
-  val uploadedProducts by viewModel.repository.products.collectAsState()
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val uploadedProducts by viewModel.products.collectAsState()
+  val currentUser = Firebase.auth.currentUser
 
   var selectedTab by remember { mutableStateOf(0) }
-  val tabs = listOf("Upload Baju Baru", "Busana Tayang (${uploadedProducts.size})", "Preset Cepat")
+  val tabs = listOf("Upload Baju", "Tayang (${uploadedProducts.size})", "Preset Cepat")
 
-  // Form states
   var name by remember { mutableStateOf("") }
-  var brand by remember { mutableStateOf("Elegan Women by NORANISA") }
+  var brand by remember { mutableStateOf(FashionData.STORE_TAGLINE) }
   var selectedCategory by remember { mutableStateOf("Dress & Gaun") }
   var priceText by remember { mutableStateOf("") }
   var originalPriceText by remember { mutableStateOf("") }
   var imageUrl by remember { mutableStateOf("https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=800&q=80") }
   var material by remember { mutableStateOf("Sutera Silk Satin & Rayon Twill Premium") }
   var description by remember { mutableStateOf("Gaun elegan berpotongan anggun eksklusif rancangan NORANISA.") }
-  var isBestSeller by remember { mutableStateOf(true) }
-  var isNewArrival by remember { mutableStateOf(true) }
+  var bestSeller by remember { mutableStateOf(true) }
+  var newArrival by remember { mutableStateOf(true) }
   var isSubmitting by remember { mutableStateOf(false) }
 
   val photoPresets = listOf(
@@ -225,20 +350,28 @@ fun AdminDashboardScreen(
       TopAppBar(
         title = {
           Column {
-            Text("Admin Norise Store", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-            Text("Elegan Women by NORANISA", style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.primary))
+            Text("Admin ${FashionData.STORE_NAME}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+            Text(
+              text = currentUser?.email ?: FashionData.STORE_TAGLINE,
+              style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.primary)
+            )
           }
         },
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("admin_dashboard_back_button")) {
             Icon(Icons.Default.ArrowBack, contentDescription = "Kembali ke Beranda")
           }
         },
         actions = {
-          TextButton(onClick = {
-            viewModel.logoutAdmin()
-            onLogout()
-          }) {
+          TextButton(
+            onClick = {
+              signOutGoogle(credentialManager, scope) {
+                viewModel.clearAdminSession()
+                onLogout()
+              }
+            },
+            modifier = Modifier.testTag("admin_logout_button")
+          ) {
             Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(18.dp), tint = CoralRed)
             Spacer(modifier = Modifier.width(4.dp))
             Text("Keluar", color = CoralRed, fontWeight = FontWeight.Bold)
@@ -269,7 +402,6 @@ fun AdminDashboardScreen(
 
       when (selectedTab) {
         0 -> {
-          // Tab: Upload Baju Baru
           LazyColumn(
             modifier = Modifier
               .fillMaxSize()
@@ -279,11 +411,11 @@ fun AdminDashboardScreen(
           ) {
             item {
               Text(
-                text = "Form Upload Busana Baru ke Beranda",
+                text = "Upload Koleksi Busana ke Firestore",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
               )
               Text(
-                text = "Baju yang diunggah di sini akan langsung tersimpan di Firebase Firestore dan tayang secara real-time di beranda.",
+                text = "Busana yang diunggah akan otomatis muncul pada Beranda dan Katalog Norise Store.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -312,7 +444,7 @@ fun AdminDashboardScreen(
               Text("Kategori Busana:", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
               Spacer(modifier = Modifier.height(4.dp))
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(FashionData.categories.filter { it != "Semua" }) { cat ->
+                items(FashionData.productCategories) { cat ->
                   FilterChip(
                     selected = selectedCategory == cat,
                     onClick = { selectedCategory = cat },
@@ -343,7 +475,7 @@ fun AdminDashboardScreen(
                   value = originalPriceText,
                   onValueChange = { originalPriceText = it },
                   label = { Text("Harga Coret (Rp)") },
-                  placeholder = { Text("Contoh: 450000") },
+                  placeholder = { Text("Opsional") },
                   keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                   modifier = Modifier.weight(1f)
                 )
@@ -392,8 +524,8 @@ fun AdminDashboardScreen(
               OutlinedTextField(
                 value = material,
                 onValueChange = { material = it },
-                label = { Text("Spesifikasi Bahan & Kain") },
-                modifier = Modifier.fillMaxWidth()
+                label = { Text("Detail Bahan & Kain") },
+                modifier = Modifier.fillMaxWidth().testTag("input_admin_product_material")
               )
             }
 
@@ -413,11 +545,11 @@ fun AdminDashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
               ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                  Checkbox(checked = isBestSeller, onCheckedChange = { isBestSeller = it })
+                  Checkbox(checked = bestSeller, onCheckedChange = { bestSeller = it })
                   Text("Best Seller", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                  Checkbox(checked = isNewArrival, onCheckedChange = { isNewArrival = it })
+                  Checkbox(checked = newArrival, onCheckedChange = { newArrival = it })
                   Text("New Arrival", style = MaterialTheme.typography.bodySmall)
                 }
               }
@@ -428,25 +560,26 @@ fun AdminDashboardScreen(
               Button(
                 onClick = {
                   val price = priceText.toLongOrNull() ?: 0L
-                  val origPrice = originalPriceText.toLongOrNull() ?: price
-                  if (name.isBlank() || price <= 0L) {
-                    Toast.makeText(context, "Mohon isi nama baju dan harga dengan benar", Toast.LENGTH_SHORT).show()
+                  val origPrice = originalPriceText.toLongOrNull()?.takeIf { it >= price } ?: price
+                  if (name.trim().length < 2 || price <= 0L) {
+                    Toast.makeText(context, "Isi nama baju (min 2 huruf) dan harga yang valid", Toast.LENGTH_SHORT).show()
                     return@Button
                   }
 
                   val discount = if (origPrice > price) {
-                    (((origPrice - price) * 100) / origPrice).toInt()
+                    (((origPrice - price) * 100) / origPrice).toInt().coerceIn(0, 99)
                   } else 0
 
                   val newProduct = Product(
                     id = "nr_${System.currentTimeMillis()}",
+                    userId = currentUser?.uid ?: "",
                     name = name.trim(),
                     brand = brand.trim(),
                     category = selectedCategory,
                     price = price,
                     originalPrice = origPrice,
                     discountPercent = discount,
-                    rating = 5.0f,
+                    rating = 5.0,
                     reviewCount = 1,
                     soldCount = 0,
                     description = description.trim(),
@@ -455,18 +588,18 @@ fun AdminDashboardScreen(
                     fitGuide = "Regular elegant fit standard Indonesia.",
                     imageUrl = imageUrl.trim(),
                     colors = listOf(
-                      ColorOption("Rose Blush", 0xFFE8B4B8),
-                      ColorOption("Champagne", 0xFFD8C7A5),
-                      ColorOption("Noir Black", 0xFF1C1B1F)
+                      ColorOption("Rose Blush", 0xFFE8B4B8L),
+                      ColorOption("Champagne", 0xFFD8C7A5L),
+                      ColorOption("Noir Black", 0xFF1C1B1FL)
                     ),
                     sizes = listOf("S", "M", "L", "XL"),
                     tags = listOfNotNull(
-                      if (isBestSeller) "Best Seller" else null,
-                      if (isNewArrival) "New Season" else null,
+                      if (bestSeller) "Best Seller" else null,
+                      if (newArrival) "New Season" else null,
                       "Elegan Women"
                     ),
-                    isBestSeller = isBestSeller,
-                    isNewArrival = isNewArrival,
+                    bestSeller = bestSeller,
+                    newArrival = newArrival,
                     uploadedByAdmin = true
                   )
 
@@ -475,7 +608,7 @@ fun AdminDashboardScreen(
                     product = newProduct,
                     onSuccess = {
                       isSubmitting = false
-                      Toast.makeText(context, "✓ Berhasil diunggah ke Firestore & Beranda!", Toast.LENGTH_LONG).show()
+                      Toast.makeText(context, "Berhasil diunggah ke Firestore!", Toast.LENGTH_LONG).show()
                       name = ""
                       priceText = ""
                       originalPriceText = ""
@@ -500,7 +633,7 @@ fun AdminDashboardScreen(
                 } else {
                   Icon(Icons.Default.CloudUpload, contentDescription = null)
                   Spacer(modifier = Modifier.width(8.dp))
-                  Text("Unggah Baju ke Beranda Norise Store", fontWeight = FontWeight.Bold)
+                  Text("Unggah Baju ke Norise Store", fontWeight = FontWeight.Bold)
                 }
               }
             }
@@ -508,7 +641,6 @@ fun AdminDashboardScreen(
         }
 
         1 -> {
-          // Tab: Busana Tayang di Beranda
           if (uploadedProducts.isEmpty()) {
             Box(
               modifier = Modifier
@@ -522,7 +654,7 @@ fun AdminDashboardScreen(
                 Text("Belum Ada Baju yang Diunggah", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                  text = "Beranda saat ini bersih. Unggah baju baru pada tab 'Upload Baju Baru' atau pilih dari tab 'Preset Cepat'.",
+                  text = "Gunakan tab 'Upload Baju' atau 'Preset Cepat' untuk menambahkan busana.",
                   style = MaterialTheme.typography.bodySmall,
                   color = Color.Gray
                 )
@@ -542,7 +674,7 @@ fun AdminDashboardScreen(
             ) {
               item {
                 Text(
-                  text = "${uploadedProducts.size} Busana Aktif di Beranda Norise Store",
+                  text = "${uploadedProducts.size} Busana Aktif di Katalog",
                   style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
               }
@@ -580,7 +712,10 @@ fun AdminDashboardScreen(
                         viewModel.deleteProduct(
                           productId = product.id,
                           onSuccess = {
-                            Toast.makeText(context, "Baju dihapus dari beranda", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Busana dihapus", Toast.LENGTH_SHORT).show()
+                          },
+                          onError = { err ->
+                            Toast.makeText(context, "Error: $err", Toast.LENGTH_LONG).show()
                           }
                         )
                       }
@@ -595,7 +730,6 @@ fun AdminDashboardScreen(
         }
 
         2 -> {
-          // Tab: Preset Cepat by NORANISA
           LazyColumn(
             modifier = Modifier
               .fillMaxSize()
@@ -605,11 +739,11 @@ fun AdminDashboardScreen(
           ) {
             item {
               Text(
-                text = "Koleksi Preset Elegan Women by NORANISA",
+                text = "Koleksi Preset ${FashionData.STORE_TAGLINE}",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
               )
               Text(
-                text = "Klik 'Upload ke Beranda' untuk mengunggah busana kurasi ini secara instan ke database Firestore Anda.",
+                text = "Klik 'Upload' untuk menambahkan busana kurasi ini langsung ke Firestore.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -646,9 +780,12 @@ fun AdminDashboardScreen(
                   Button(
                     onClick = {
                       viewModel.uploadPresetProduct(
-                        preset = preset,
+                        preset = preset.copy(userId = currentUser?.uid ?: ""),
                         onSuccess = {
-                          Toast.makeText(context, "✓ '${preset.name}' berhasil tampil di Beranda!", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(context, "'${preset.name}' berhasil diunggah!", Toast.LENGTH_SHORT).show()
+                        },
+                        onError = { err ->
+                          Toast.makeText(context, "Error: $err", Toast.LENGTH_LONG).show()
                         }
                       )
                     },

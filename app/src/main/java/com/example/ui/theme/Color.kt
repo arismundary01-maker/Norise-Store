@@ -2,7 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Elegant Rose & Blush Palette for Norise Stor - Elegan Women by NORANISA
+// Elegant Rose & Blush Palette for Norise Store - Elegan Women by NORANISA
 val RosePrimary = Color(0xFF9E3A59)
 val RoseOnPrimary = Color(0xFFFFFFFF)
 val RosePrimaryContainer = Color(0xFFFFD9E2)

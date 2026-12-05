@@ -1,8 +1,16 @@
 package com.example.data.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
 data class ColorOption(
   val name: String = "",
-  val hexCode: Long = 0xFF9E3A59
+  val hexCode: Long = 0xFF9E3A59L
 )
 
 data class SizeGuideItem(
@@ -23,15 +31,18 @@ data class ReviewItem(
   val verified: Boolean = true
 )
 
+@Keep
+@IgnoreExtraProperties
 data class Product(
-  val id: String = "",
+  @DocumentId val id: String = "",
+  val userId: String = "",
   val name: String = "",
   val brand: String = "Elegan Women by NORANISA",
   val category: String = "Dress & Gaun",
   val price: Long = 0L,
   val originalPrice: Long = 0L,
   val discountPercent: Int = 0,
-  val rating: Float = 5.0f,
+  val rating: Double = 5.0,
   val reviewCount: Int = 0,
   val soldCount: Int = 0,
   val description: String = "",
@@ -42,80 +53,33 @@ data class Product(
   val colors: List<ColorOption> = emptyList(),
   val sizes: List<String> = emptyList(),
   val tags: List<String> = emptyList(),
-  val isBestSeller: Boolean = false,
-  val isNewArrival: Boolean = false,
-  val uploadedByAdmin: Boolean = true
+  val bestSeller: Boolean = false,
+  val newArrival: Boolean = false,
+  val uploadedByAdmin: Boolean = true,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
-data class CartItem(
-  val id: String,
-  val product: Product,
-  val selectedColor: ColorOption,
-  val selectedSize: String,
-  val quantity: Int
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+  @DocumentId val id: String = "",
+  val uid: String = "",
+  val displayName: String = "",
+  val email: String = "",
+  val role: String = "admin",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
-enum class OrderStatus(val label: String, val stepIndex: Int) {
-  MENUNGGU_PEMBAYARAN("Menunggu Pembayaran", 0),
-  PESANAN_DITERIMA("Pesanan Diterima", 1),
-  SEDANG_DIKEMAS("Sedang Dikemas Butik", 2),
-  DISERAHKAN_KE_KURIR("Diserahkan ke Kurir", 3),
-  DALAM_PENGIRIMAN("Dalam Pengiriman", 4),
-  PESANAN_SELESAI("Pesanan Selesai", 5)
-}
-
-data class OrderTimelineStep(
-  val title: String,
-  val time: String,
+data class CategorySummary(
+  val name: String,
   val description: String,
-  val isCompleted: Boolean,
-  val isCurrent: Boolean
+  val itemCount: Int
 )
 
-data class Order(
-  val id: String,
-  val date: String,
-  val items: List<CartItem>,
-  val subtotal: Long,
-  val discount: Long,
-  val shippingFee: Long,
-  val total: Long,
-  val status: OrderStatus,
-  val courierName: String,
-  val trackingNumber: String,
-  val recipientName: String,
-  val recipientPhone: String,
-  val deliveryAddress: String,
-  val paymentMethod: String,
-  val driverName: String,
-  val driverVehicle: String,
-  val driverPhone: String,
-  val estimatedDelivery: String,
-  val progressPercent: Float,
-  val timeline: List<OrderTimelineStep>
-)
-
-data class ShippingCourier(
-  val id: String,
-  val name: String,
-  val serviceType: String,
-  val fee: Long,
-  val estimatedTime: String,
-  val isInstant: Boolean = false
-)
-
-data class PaymentMethodItem(
-  val id: String,
-  val name: String,
-  val category: String,
-  val details: String,
-  val isPopular: Boolean = false
-)
-
-data class Voucher(
-  val code: String,
-  val discountPercent: Int,
-  val maxDiscount: Long,
-  val minSpend: Long,
-  val description: String
-)
+sealed interface UiState<out T> {
+  data object Loading : UiState<Nothing>
+  data class Success<T>(val data: T) : UiState<T>
+  data class Error(val message: String) : UiState<Nothing>
+}

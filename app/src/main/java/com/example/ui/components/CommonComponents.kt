@@ -1,33 +1,59 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.FashionData
 import com.example.data.model.Product
 import com.example.ui.Screen
-import com.example.ui.theme.*
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -36,22 +62,69 @@ fun formatRupiah(amount: Long): String {
   return "Rp " + formatter.format(amount)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+fun openWhatsAppOrder(
+  context: Context,
+  product: Product,
+  selectedColor: String? = null,
+  selectedSize: String? = null
+) {
+  val detailsBuilder = StringBuilder().apply {
+    append("Halo Admin ${FashionData.STORE_NAME}, saya ingin memesan busana berikut:\n\n")
+    append("• Nama Produk: ${product.name}\n")
+    append("• Brand: ${product.brand}\n")
+    append("• Kategori: ${product.category}\n")
+    if (product.material.isNotBlank()) {
+      append("• Bahan: ${product.material}\n")
+    }
+    if (!selectedColor.isNullOrBlank()) {
+      append("• Warna Pilihan: $selectedColor\n")
+    }
+    if (!selectedSize.isNullOrBlank()) {
+      append("• Ukuran: $selectedSize\n")
+    }
+    append("• Harga: ${formatRupiah(product.price)}\n\n")
+    append("Mohon informasi ketersediaan stok dan proses transaksi selanjutnya. Terima kasih!")
+  }
+
+  val encodedText = Uri.encode(detailsBuilder.toString())
+  val waUrl = "https://wa.me/${FashionData.WHATSAPP_NUMBER_WA}?text=$encodedText"
+  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  }
+
+  try {
+    context.startActivity(intent)
+  } catch (_: Exception) {
+    Toast.makeText(
+      context,
+      "Silakan hubungi WhatsApp Admin di ${FashionData.WHATSAPP_DISPLAY}",
+      Toast.LENGTH_LONG
+    ).show()
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BoutiqueTopBar(
-  title: String = "Norise Store",
-  subtitle: String? = "Elegan Women by NORANISA",
-  cartCount: Int,
-  wishlistCount: Int,
-  onCartClick: () -> Unit,
-  onWishlistClick: () -> Unit,
+  title: String = FashionData.STORE_NAME,
+  subtitle: String? = FashionData.STORE_TAGLINE,
+  showSearchAction: Boolean = true,
   onSearchClick: () -> Unit,
+  onAdminTrigger: () -> Unit,
   canNavigateBack: Boolean = false,
   onBackClick: () -> Unit = {}
 ) {
   TopAppBar(
     title = {
-      Column {
+      // Discreet long-press on store title opens the private admin login portal
+      Column(
+        modifier = Modifier
+          .combinedClickable(
+            onClick = {},
+            onLongClick = onAdminTrigger
+          )
+          .testTag("topbar_brand_title")
+      ) {
         Text(
           text = title,
           style = MaterialTheme.typography.headlineLarge.copy(
@@ -84,59 +157,15 @@ fun BoutiqueTopBar(
       }
     },
     actions = {
-      IconButton(
-        onClick = onSearchClick,
-        modifier = Modifier.testTag("topbar_search_button")
-      ) {
-        Icon(
-          imageVector = Icons.Outlined.Search,
-          contentDescription = "Cari Baju",
-          tint = MaterialTheme.colorScheme.onSurface
-        )
-      }
-      IconButton(
-        onClick = onWishlistClick,
-        modifier = Modifier.testTag("topbar_wishlist_button")
-      ) {
-        BadgedBox(
-          badge = {
-            if (wishlistCount > 0) {
-              Badge(
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = Color.White
-              ) {
-                Text(text = wishlistCount.toString(), style = MaterialTheme.typography.labelSmall)
-              }
-            }
-          }
+      if (showSearchAction) {
+        IconButton(
+          onClick = onSearchClick,
+          modifier = Modifier.testTag("topbar_search_button")
         ) {
           Icon(
-            imageVector = if (wishlistCount > 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = "Favorit",
-            tint = if (wishlistCount > 0) RosePrimary else MaterialTheme.colorScheme.onSurface
-          )
-        }
-      }
-      IconButton(
-        onClick = onCartClick,
-        modifier = Modifier.testTag("topbar_cart_button")
-      ) {
-        BadgedBox(
-          badge = {
-            if (cartCount > 0) {
-              Badge(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White
-              ) {
-                Text(text = cartCount.toString(), style = MaterialTheme.typography.labelSmall)
-              }
-            }
-          }
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.ShoppingBag,
-            contentDescription = "Keranjang Belanja",
-            tint = MaterialTheme.colorScheme.primary
+            imageVector = Icons.Outlined.Search,
+            contentDescription = "Cari Baju di Katalog",
+            tint = MaterialTheme.colorScheme.onSurface
           )
         }
       }
@@ -150,8 +179,6 @@ fun BoutiqueTopBar(
 @Composable
 fun BoutiqueBottomNavigation(
   currentScreen: Screen,
-  cartCount: Int,
-  activeOrderCount: Int,
   onNavigate: (Screen) -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -178,271 +205,12 @@ fun BoutiqueBottomNavigation(
       icon = {
         Icon(
           imageVector = if (currentScreen is Screen.Catalog) Icons.Filled.GridView else Icons.Outlined.GridView,
-          contentDescription = "Koleksi"
+          contentDescription = "Katalog"
         )
       },
       label = { Text("Katalog") },
       modifier = Modifier.testTag("nav_catalog")
     )
-    NavigationBarItem(
-      selected = currentScreen is Screen.Cart,
-      onClick = { onNavigate(Screen.Cart) },
-      icon = {
-        BadgedBox(
-          badge = {
-            if (cartCount > 0) {
-              Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                Text(text = cartCount.toString())
-              }
-            }
-          }
-        ) {
-          Icon(
-            imageVector = if (currentScreen is Screen.Cart) Icons.Filled.ShoppingBag else Icons.Outlined.ShoppingBag,
-            contentDescription = "Keranjang"
-          )
-        }
-      },
-      label = { Text("Keranjang") },
-      modifier = Modifier.testTag("nav_cart")
-    )
-    NavigationBarItem(
-      selected = currentScreen is Screen.OrdersHistory || currentScreen is Screen.OrderTracking,
-      onClick = { onNavigate(Screen.OrdersHistory) },
-      icon = {
-        BadgedBox(
-          badge = {
-            if (activeOrderCount > 0) {
-              Badge(containerColor = EmeraldGreen) {
-                Text(text = activeOrderCount.toString())
-              }
-            }
-          }
-        ) {
-          Icon(
-            imageVector = if (currentScreen is Screen.OrdersHistory || currentScreen is Screen.OrderTracking)
-              Icons.Filled.LocalShipping else Icons.Outlined.LocalShipping,
-            contentDescription = "Pesanan"
-          )
-        }
-      },
-      label = { Text("Pesanan") },
-      modifier = Modifier.testTag("nav_orders")
-    )
-    NavigationBarItem(
-      selected = currentScreen is Screen.Profile,
-      onClick = { onNavigate(Screen.Profile) },
-      icon = {
-        Icon(
-          imageVector = if (currentScreen is Screen.Profile) Icons.Filled.Person else Icons.Outlined.Person,
-          contentDescription = "Akun"
-        )
-      },
-      label = { Text("Akun") },
-      modifier = Modifier.testTag("nav_profile")
-    )
-  }
-}
-
-@Composable
-fun ProductCard(
-  product: Product,
-  isWishlisted: Boolean,
-  onProductClick: () -> Unit,
-  onWishlistToggle: () -> Unit,
-  onAddToCart: () -> Unit,
-  modifier: Modifier = Modifier
-) {
-  Card(
-    modifier = modifier
-      .fillMaxWidth()
-      .clickable { onProductClick() }
-      .testTag("product_card_${product.id}"),
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surface
-    ),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-  ) {
-    Column {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(200.dp)
-          .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-          .background(
-            Brush.verticalGradient(
-              colors = listOf(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                MaterialTheme.colorScheme.surfaceVariant
-              )
-            )
-          )
-      ) {
-        AsyncImage(
-          model = product.imageUrl,
-          contentDescription = product.name,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize()
-        )
-
-        // Discount Tag
-        if (product.discountPercent > 0) {
-          Surface(
-            modifier = Modifier
-              .padding(8.dp)
-              .align(Alignment.TopStart),
-            shape = RoundedCornerShape(8.dp),
-            color = CoralRed
-          ) {
-            Text(
-              text = "-${product.discountPercent}%",
-              style = MaterialTheme.typography.labelSmall.copy(
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-              ),
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-            )
-          }
-        }
-
-        // Wishlist button
-        IconButton(
-          onClick = onWishlistToggle,
-          modifier = Modifier
-            .padding(6.dp)
-            .size(36.dp)
-            .align(Alignment.TopEnd)
-            .background(Color.White.copy(alpha = 0.85f), CircleShape)
-            .testTag("wishlist_toggle_${product.id}")
-        ) {
-          val heartColor by animateColorAsState(
-            targetValue = if (isWishlisted) RosePrimary else Color.Gray,
-            label = "heart_color"
-          )
-          Icon(
-            imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = "Suka produk",
-            tint = heartColor,
-            modifier = Modifier.size(20.dp)
-          )
-        }
-
-        // Color dots on card bottom
-        Row(
-          modifier = Modifier
-            .padding(8.dp)
-            .align(Alignment.BottomStart)
-            .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          product.colors.take(3).forEach { colorOpt ->
-            Box(
-              modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(Color(colorOpt.hexCode))
-            )
-          }
-          if (product.colors.size > 3) {
-            Text(
-              text = "+${product.colors.size - 3}",
-              style = MaterialTheme.typography.labelSmall.copy(
-                color = Color.White,
-                fontSize = 9.sp
-              )
-            )
-          }
-        }
-      }
-
-      Column(modifier = Modifier.padding(12.dp)) {
-        Text(
-          text = product.brand,
-          style = MaterialTheme.typography.labelSmall.copy(
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold
-          )
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = product.name,
-          style = MaterialTheme.typography.titleSmall.copy(
-            fontWeight = FontWeight.SemiBold
-          ),
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Price Section
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          Text(
-            text = formatRupiah(product.price),
-            style = MaterialTheme.typography.titleMedium.copy(
-              color = MaterialTheme.colorScheme.primary,
-              fontWeight = FontWeight.Bold
-            )
-          )
-          if (product.originalPrice > product.price) {
-            Text(
-              text = formatRupiah(product.originalPrice),
-              style = MaterialTheme.typography.bodySmall.copy(
-                textDecoration = TextDecoration.LineThrough,
-                color = Color.Gray,
-                fontSize = 11.sp
-              )
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Rating & Sold
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-              imageVector = Icons.Filled.Star,
-              contentDescription = null,
-              tint = GoldAccent,
-              modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-              text = "${product.rating} (${product.soldCount} terjual)",
-              style = MaterialTheme.typography.bodySmall.copy(
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp
-              )
-            )
-          }
-
-          IconButton(
-            onClick = onAddToCart,
-            modifier = Modifier
-              .size(32.dp)
-              .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-              .testTag("add_to_cart_quick_${product.id}")
-          ) {
-            Icon(
-              imageVector = Icons.Default.Add,
-              contentDescription = "Tambah Cepat",
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(18.dp)
-            )
-          }
-        }
-      }
-    }
   }
 }
 
@@ -484,7 +252,6 @@ fun SizeGuideDialog(
         )
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Header Table
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -539,63 +306,6 @@ fun SizeGuideDialog(
             )
           }
         }
-      }
-    }
-  )
-}
-
-@Composable
-fun AddressEditDialog(
-  currentName: String,
-  currentPhone: String,
-  currentAddress: String,
-  onDismiss: () -> Unit,
-  onSave: (name: String, phone: String, address: String) -> Unit
-) {
-  var name by remember { mutableStateOf(currentName) }
-  var phone by remember { mutableStateOf(currentPhone) }
-  var address by remember { mutableStateOf(currentAddress) }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    confirmButton = {
-      Button(
-        onClick = { onSave(name, phone, address) },
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-        modifier = Modifier.testTag("save_address_button")
-      ) {
-        Text("Simpan Alamat")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) {
-        Text("Batal")
-      }
-    },
-    title = {
-      Text("Ubah Alamat Pengiriman", style = MaterialTheme.typography.titleLarge)
-    },
-    text = {
-      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-          value = name,
-          onValueChange = { name = it },
-          label = { Text("Nama Penerima") },
-          modifier = Modifier.fillMaxWidth().testTag("input_address_name")
-        )
-        OutlinedTextField(
-          value = phone,
-          onValueChange = { phone = it },
-          label = { Text("Nomor Telepon / WhatsApp") },
-          modifier = Modifier.fillMaxWidth().testTag("input_address_phone")
-        )
-        OutlinedTextField(
-          value = address,
-          onValueChange = { address = it },
-          label = { Text("Alamat Lengkap & Patokan") },
-          minLines = 3,
-          modifier = Modifier.fillMaxWidth().testTag("input_address_text")
-        )
       }
     }
   )

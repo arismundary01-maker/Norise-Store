@@ -13,14 +13,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.model.Product
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.FashionData
+import com.example.data.FashionRepository
 import com.example.ui.FashionViewModel
 import com.example.ui.Screen
 import com.example.ui.components.BoutiqueBottomNavigation
 import com.example.ui.components.BoutiqueTopBar
-import com.example.ui.screens.*
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AdminLoginScreen
+import com.example.ui.screens.CatalogScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ProductDetailScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,37 +39,42 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     setContent {
       MyApplicationTheme {
-        NoriseStorApp()
+        NoriseStoreApp()
       }
     }
   }
 }
 
 @Composable
-fun NoriseStorApp(viewModel: FashionViewModel = viewModel()) {
+fun NoriseStoreApp() {
+  val viewModel: FashionViewModel = viewModel(
+    factory = viewModelFactory {
+      initializer {
+        val app = checkNotNull(this[APPLICATION_KEY]) {
+          "APPLICATION_KEY missing from CreationExtras"
+        }
+        val databaseId = app.getString(R.string.firestore_database_id)
+        val firestore = FirebaseFirestore.getInstance(databaseId)
+        FashionViewModel(FashionRepository(firestore))
+      }
+    }
+  )
+
   val currentScreen by viewModel.currentScreen.collectAsState()
-  val cartItems by viewModel.cartItems.collectAsState()
-  val wishlistIds by viewModel.wishlistIds.collectAsState()
-  val orders by viewModel.orders.collectAsState()
 
-  val activeOrdersCount = orders.count {
-    it.status != com.example.data.model.OrderStatus.PESANAN_SELESAI
-  }
-
-  // Handle system back navigation across screens
   val canGoBack = currentScreen !is Screen.Home
   BackHandler(enabled = canGoBack) {
     viewModel.navigateBack()
   }
 
   val isBottomNavVisible = when (currentScreen) {
-    is Screen.ProductDetail, is Screen.Checkout, is Screen.AdminLogin, is Screen.AdminDashboard -> false
-    else -> true
+    is Screen.Home, is Screen.Catalog -> true
+    else -> false
   }
 
   val isTopBarVisible = when (currentScreen) {
-    is Screen.ProductDetail, is Screen.Checkout, is Screen.OrderTracking, is Screen.AdminLogin, is Screen.AdminDashboard -> false
-    else -> true
+    is Screen.Home, is Screen.Catalog -> true
+    else -> false
   }
 
   Scaffold(
@@ -67,23 +83,21 @@ fun NoriseStorApp(viewModel: FashionViewModel = viewModel()) {
       if (isTopBarVisible) {
         val topTitle = when (currentScreen) {
           is Screen.Catalog -> "Katalog Busana"
-          is Screen.Cart -> "Keranjang Belanja"
-          is Screen.OrdersHistory -> "Pesanan Saya"
-          is Screen.Wishlist -> "Favorit Saya"
-          is Screen.Profile -> "Profil Akun"
-          else -> "Norise Store"
+          else -> FashionData.STORE_NAME
         }
-        val topSubtitle = if (currentScreen is Screen.Home) "Elegan Women by NORANISA" else null
+        val topSubtitle = if (currentScreen is Screen.Home) FashionData.STORE_TAGLINE else null
 
         BoutiqueTopBar(
           title = topTitle,
           subtitle = topSubtitle,
-          cartCount = cartItems.sumOf { it.quantity },
-          wishlistCount = wishlistIds.size,
-          onCartClick = { viewModel.navigateTo(Screen.Cart) },
-          onWishlistClick = { viewModel.navigateTo(Screen.Wishlist) },
-          onSearchClick = {
-            viewModel.navigateTo(Screen.Home)
+          showSearchAction = currentScreen is Screen.Home,
+          onSearchClick = { viewModel.navigateTo(Screen.Catalog) },
+          onAdminTrigger = {
+            if (viewModel.isAdminPinVerified.value && Firebase.auth.currentUser != null) {
+              viewModel.navigateTo(Screen.AdminDashboard)
+            } else {
+              viewModel.navigateTo(Screen.AdminLogin)
+            }
           },
           canNavigateBack = canGoBack,
           onBackClick = { viewModel.navigateBack() }
@@ -94,11 +108,7 @@ fun NoriseStorApp(viewModel: FashionViewModel = viewModel()) {
       if (isBottomNavVisible) {
         BoutiqueBottomNavigation(
           currentScreen = currentScreen,
-          cartCount = cartItems.sumOf { it.quantity },
-          activeOrderCount = activeOrdersCount,
-          onNavigate = { screen ->
-            viewModel.navigateTo(screen)
-          }
+          onNavigate = { screen -> viewModel.navigateTo(screen) }
         )
       }
     }
@@ -114,72 +124,26 @@ fun NoriseStorApp(viewModel: FashionViewModel = viewModel()) {
         is Screen.Home -> {
           HomeScreen(
             viewModel = viewModel,
-            onProductClick = { product -> viewModel.selectProduct(product) },
-            onExploreCatalog = { viewModel.navigateTo(Screen.Catalog) }
+            onExploreCatalog = {
+              viewModel.setCategory("Semua")
+              viewModel.navigateTo(Screen.Catalog)
+            },
+            onCategoryClick = { category ->
+              viewModel.openCatalogWithCategory(category)
+            }
           )
         }
         is Screen.Catalog -> {
-          HomeScreen(
+          CatalogScreen(
             viewModel = viewModel,
-            onProductClick = { product -> viewModel.selectProduct(product) },
-            onExploreCatalog = { /* Already in catalog */ }
+            onProductClick = { product -> viewModel.selectProduct(product) }
           )
         }
         is Screen.ProductDetail -> {
           ProductDetailScreen(
             product = screen.product,
             viewModel = viewModel,
-            onBack = { viewModel.navigateBack() },
-            onNavigateToCart = { viewModel.navigateTo(Screen.Cart) },
-            onNavigateToCheckout = { viewModel.navigateTo(Screen.Checkout) }
-          )
-        }
-        is Screen.Cart -> {
-          CartScreen(
-            viewModel = viewModel,
-            onNavigateToCheckout = { viewModel.navigateTo(Screen.Checkout) },
-            onStartShopping = { viewModel.navigateTo(Screen.Home) }
-          )
-        }
-        is Screen.Checkout -> {
-          CheckoutScreen(
-            viewModel = viewModel,
-            onBack = { viewModel.navigateBack() },
-            onOrderCreated = { orderId ->
-              viewModel.navigateTo(Screen.OrderTracking(orderId))
-            }
-          )
-        }
-        is Screen.OrderTracking -> {
-          OrderTrackingScreen(
-            orderId = screen.orderId,
-            viewModel = viewModel,
-            onBack = {
-              viewModel.navigateTo(Screen.OrdersHistory)
-            }
-          )
-        }
-        is Screen.OrdersHistory -> {
-          OrdersHistoryScreen(
-            viewModel = viewModel,
-            onTrackOrder = { orderId ->
-              viewModel.navigateTo(Screen.OrderTracking(orderId))
-            },
-            onStartShopping = { viewModel.navigateTo(Screen.Home) }
-          )
-        }
-        is Screen.Wishlist -> {
-          WishlistScreen(
-            viewModel = viewModel,
-            onProductClick = { product -> viewModel.selectProduct(product) },
-            onStartShopping = { viewModel.navigateTo(Screen.Home) }
-          )
-        }
-        is Screen.Profile -> {
-          ProfileScreen(
-            viewModel = viewModel,
-            onNavigateToOrders = { viewModel.navigateTo(Screen.OrdersHistory) },
-            onNavigateToWishlist = { viewModel.navigateTo(Screen.Wishlist) }
+            onBack = { viewModel.navigateBack() }
           )
         }
         is Screen.AdminLogin -> {
